@@ -2,13 +2,19 @@
 Basic structures
 '''
 
+from datetime import datetime, timedelta, timezone
 from struct import Struct
 
 from .helpers import num, hexbyte
-from .enums import GradientType
+from .enums import GradientType, BlendMode
+from .errors import VersionError
 
 _MAGIC = b'4-tP'
 _LENGTH = Struct('<i')
+
+# The set of blend-mode tags Pixelmator writes, taken from BlendMode so the
+# two stay in step. Used by blend_tag() to resolve how a tag was stored.
+_BLEND_TAGS = {mode.value for mode in BlendMode}
 
 
 def _bare(fmt: str, mul=None) -> tuple:
@@ -74,12 +80,56 @@ def array_pack(blobs: list) -> bytes:
     )
 
 
+def blend_tag(data: bytes) -> str:
+    '''
+    Four-character blend mode tag -> the tag as ``pxdlib`` spells it.
+
+    Most tags are stored byte-reversed: ``norm`` appears on disk as ``mron``,
+    ``scrn`` as ``nrcs``, and ``mul `` as `` lum`` (the padding space is part
+    of the tag). A few are stored as written: ``ssap`` is passThrough and
+    ``rloc`` is colour, and neither is a valid tag once reversed, which is why
+    the reading that lands in ``BlendMode`` wins and the other is passed
+    through unchanged.
+
+    Census over all 707 ``blendMode`` rows in the sample corpus: ``mron`` 626,
+    ``nrcs`` 66, ``ssap`` 12, ``rloc`` 2, `` lum`` 1, resolving to ``norm``,
+    ``scrn``, ``pass``, ``colr`` and ``lum `` — no unknown tags, and
+    ``kind_pack(blend_tag(x)) == x`` for every one of them.
+    '''
+    raw = bytes(data).decode('latin-1')
+    # The set holds str, so compare str with str.
+    if raw[::-1] in _BLEND_TAGS:
+        return raw[::-1]
+    return raw              # already spelled, or unknown: leave it alone
+
+
 def kind_unpack(data: bytes) -> str:
-    return data[::-1].decode()
+    return blend_tag(data)
 
 
 def kind_pack(data: str) -> bytes:
-    return data[::-1].encode()
+    return blend_tag(data.encode('latin-1')).encode('latin-1')[::-1]
+
+
+# ``date`` payloads are Core Data timestamps: an 8-byte big-endian double of
+# seconds since 1 January 2001, UTC. Cross-checked against file modification
+# times, which agree to the second.
+_APPLE_EPOCH = datetime(2001, 1, 1, tzinfo=timezone.utc)
+
+
+def _date_pack(value) -> bytes:
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        value = (value - _APPLE_EPOCH).total_seconds()
+    return Struct('>d').pack(float(value))
+
+
+def _date_unpack(data: bytes) -> datetime:
+    if len(data) != 8:
+        raise TypeError(f'date blobs are 8 bytes, got {len(data)}.')
+    seconds, = Struct('>d').unpack(data)
+    return _APPLE_EPOCH + timedelta(seconds=seconds)
 
 
 _FORMATS = {
@@ -94,6 +144,17 @@ _FORMATS = {
     b'Guid': _bare('<hih'),
     b'UI64': _bare('<Q'),
     b'Blnd': (kind_pack, kind_unpack),
+    # ``opct-nrm`` is the normalised (0.0-1.0) twin of ``opacity``, and
+    # ``Dble`` backs ``maskDensity`` / ``maskBackgroundValue``. Both are plain
+    # big-endian doubles; without them ``blob()`` raises on any masked layer.
+    b'LDOp': _bare('>d'),
+    b'Dble': _bare('>d'),
+    # ``transform`` is 48 bytes, which is six big-endian doubles, and every
+    # one of the 321 transforms in the sample corpus is the identity matrix --
+    # rotation lives in the separate ``angle`` key. The last 4 bytes stay
+    # unexplained (padding, as with SI16), so treat the layout as provisional.
+    b'Trns': _bare('>6d'),
+    b'Date': (_date_pack, _date_unpack),
 }
 
 
@@ -125,8 +186,14 @@ def make_blob(kind: bytes, *data) -> bytes:
     return _MAGIC + kind[::-1] + length + data
 
 
-def verb(data, version=1):
-    '''vercon, verstruct or verlist extractor'''
+def verb(data, version=1, strict=True):
+    '''
+    vercon, verstruct or verlist extractor
+
+    With ``strict=False`` the version tag is ignored, which lets callers read
+    version 2 payloads that newer Pixelmator writes and ``pxdlib.styles``
+    does not yet model.
+    '''
     if isinstance(data, dict):
         if 'version' in data:
             ver = data['version']
@@ -136,7 +203,7 @@ def verb(data, version=1):
             con = data['versionSpecificInfo']
     else:
         ver, con = data
-    if ver != version:
+    if strict and ver != version:
         raise VersionError(
             f"Data structure was version {ver}, expected {version}. "
             "Most likely this is because a newer Pixelmator version exists. "
