@@ -5,7 +5,7 @@ package keeps its byte-level blob codec and SQLite layer model and adds the
 pieces Pixelmator Pro 3.x–5.x actually need, plus a document-level API that is
 safe to point at real files.
 
-Everything here was built against 99 real Pixelmator Pro documents (707
+Everything here was built against 101 real Pixelmator Pro documents (720
 layers) and verified by exporting them with Pixelmator Pro 5.0 and comparing
 the PNGs pixel by pixel.
 
@@ -330,6 +330,6 @@ Two practical notes from driving the app over AppleScript:
 | text layers modifiable | content done with attributes preserved; font/size/style setters not done |
 | all effects and filters documented | partially — containers yes, parameters no |
 | layers can be created and destroyed | group rows and adjustment rows created and accepted by the app; duplication of any type (raster duplicates repaint); **created adjustment rows do not repaint**, and deletion is not exposed |
-| formally tested | `tools/crosscheck.py` over 100 documents; not a test suite |
+| formally tested | `tools/crosscheck.py` over 101 documents; not a test suite |
 | kept up to date | v3.x–5.x formats handled (ZIP form, payload versions 2/3, type 6, new blob kinds) |
 | backwards compatibility | v2 folder bundles detected and readable for metadata only |

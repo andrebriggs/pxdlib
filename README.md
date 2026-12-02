@@ -43,7 +43,7 @@ change, and 0 means the edit did not render.
 
 | | works? | measured |
 | --- | :--: | --- |
-| Read every layer: geometry, opacity, blend, flags, styles, gradients, strokes, masks, text, adjustments, effects | ✅ | 715 layers across 100 documents, 0 mismatches vs pxdlib's reader |
+| Read every layer: geometry, opacity, blend, flags, styles, gradients, strokes, masks, text, adjustments, effects | ✅ | 720 layers across 101 documents, 0 mismatches vs pxdlib's reader |
 | Modify a layer: position, size, rotation, opacity, blend mode, visible, locked, name | ✅ | render-verified |
 | Vector fill (solid, linear/radial gradient), stroke width/type/position, shape geometry, `cornerRadius` | ✅ | moved vector: 1,405,840 px (18% of canvas) |
 | Text content, preserving font and paragraph attributes | ✅ | 67,924 px (0.9%) |
@@ -102,7 +102,7 @@ The following are future goals:
 - backwards compatibility
 
 For the last three years of the format, see [`pxdpro/`](pxdpro/README.md): a
-document-level API written against 100 real Pixelmator Pro 3.x–5.x documents and
+document-level API written against 101 real Pixelmator Pro 3.x–5.x documents and
 verified by exporting them with Pixelmator Pro 5.0 and diffing the PNGs. It
 closes most of the list above (styles, strokes, masks, shape geometry, text
 content, colour adjustments, the new blob kinds and payload versions, ZIP
