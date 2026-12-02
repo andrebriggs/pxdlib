@@ -1,4 +1,4 @@
-# pxdlib (Alpha 0.1.0)
+# pxdlib (Alpha 0.0.4)
 
 A (reverse-engineered) library intended for deciphering and manipulating the `.pxd` files used by the image editor [Pixelmator Pro].
 
