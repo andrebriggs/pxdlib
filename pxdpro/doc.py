@@ -1533,36 +1533,46 @@ class Document:
         The app has no command for this on the file level: drawing a shape and
         pressing *Mask* simply adds a second row that carries the mask flag.
         That row shape is measured, not guessed -- across the sample corpus all
-        78 masks set ``maskType`` to 10 for a vector (66 of them) or 1 for a
-        raster (12), ``maskDensity`` to 1.0 and ``maskBackgroundValue`` to 0.0,
+        80 masks set ``maskType`` to 10 for a vector (66 of them) or 1 for a
+        raster (13 of the 14), ``maskDensity`` to 1.0 and ``maskBackgroundValue``
+        to 0.0,
         and every one of them is a child of the layer it clips, filed at the
         sentinel ``index_at_parent`` 32767. A vector mask also carries the
         shape and style of the shape it came from, so those keys are copied
-        from ``source``.
+        from ``source``; a raster mask shares its source's tiles, as a real one
+        does.
 
         ``flags`` is the row's flag word and it decides whether the mask does
         anything. Bit 4 is the mask flag, and bit 8 is a second bit every one
-        of the 78 masks in the sample corpus sets and that no other row sets;
+        of the 80 masks in the sample corpus sets and that no other row sets;
         bit 0 is visibility. The app ignores a mask that is missing either of
         the last two: on a copy of one test document flags 144 and 145 (mask
         bit with visibility, no bit 8) and flags 272 (mask bit with bit 8, not
         visible) exported **pixel-identical** to the unmasked baseline, while
-        273 and 337 changed 525,612 and 826,632 pixels respectively. Left at
-        ``None`` the word follows the kind of the new row: 273, the commonest
-        word among real vector masks (49 of 78), or 337 for a raster mask,
-        which adds the raster bit all 12 raster masks in the corpus carry.
+        273 and 337 changed 525,612 and 826,632 pixels. A raster mask was
+        exported at 337 too (525,650 pixels), and its control -- the same file
+        with the mask row deleted -- exported 0, so the row alone is the
+        difference. Left at ``None`` the word follows the kind of the new row:
+        273, the commonest word among real vector masks (49 of the 80), or 337
+        for a raster mask, which adds the raster bit every raster mask in the
+        corpus carries.
 
         Returns the new mask layer.
         '''
         source = self._resolve(source)
-        copy = self.duplicate(source)
-        if flags is None:
-            flags = 273 if copy.type == 3 else 337
         target = self._resolve(layer)
-        target.mask = copy
-        db = self.pxd._db
         src_id = source.id
+        db = self.pxd._db
+        # One transaction for the whole operation. `duplicate()` opens and
+        # joins one itself, but pxdlib's `mask`/`is_mask` setters assert that a
+        # transaction is open, and they run between the duplicate below and the
+        # metadata writes -- outside a block the commit inside `duplicate()`
+        # leaves the setters with nothing to write in.
         with self._writing():
+            copy = self.duplicate(source)
+            if flags is None:
+                flags = 273 if copy.type == 3 else 337
+            target.mask = copy
             for key in ('shape-shapeData', 'styles-data'):
                 row = db.execute(
                     'select value from layer_info where layer_id = ? and key = ?',
@@ -1577,7 +1587,7 @@ class Document:
             # `maskType` is a padded 16-bit int, and the four kind bytes are
             # written byte-reversed on disk: pxdlib's `SI16` entry reproduces
             # those bytes exactly. The value follows the kind of the row --
-            # 10 for all 66 vector masks, 1 for 11 of the 12 raster ones (one
+            # 10 for all 66 vector masks, 1 for 13 of the 14 raster ones (one
             # oddball is 3). Prefer a mask of the same kind that the document
             # already carries, so a file stays internally consistent.
             row = db.execute(
