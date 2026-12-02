@@ -5,9 +5,11 @@ package keeps its byte-level blob codec and SQLite layer model and adds the
 pieces Pixelmator Pro 3.x–5.x actually need, plus a document-level API that is
 safe to point at real files.
 
-Everything here was built against 100 real Pixelmator Pro documents (725
+Everything here was built against 100 real Pixelmator Pro documents (727
 layers) and verified by exporting them with Pixelmator Pro 5.0 and comparing
-the PNGs pixel by pixel.
+the PNGs pixel by pixel. The corpus is a live set that keeps being edited while
+this work continues, so the row counts drift by a layer or two between runs;
+their shape — which rows carry which keys and flags — is what is stable.
 
 ## Quick start
 
@@ -77,7 +79,8 @@ same document. "Pixels" counts RGB pixels that differ, out of 7,720,704 for
 | duplicating a raster layer and moving it | `doc.duplicate(layer, position=…)` | 3,328,709 (43%) |
 | duplicating a vector layer verbatim and moving it | `doc.duplicate(layer, position=…)` | 224,964 |
 | toggling a stored mask on and off | `layer.is_mask = False` | renders |
-| creating a mask from a vector shape layer | `doc.mask_with(layer, shape)` | 525,612 (6.8%) at the default flag word 273, 826,632 at 337 |
+| creating a mask from a vector shape layer | `doc.mask_with(layer, shape)` | 525,612 (6.8%) at the flag word 273, 826,632 (10.7%) at 337 |
+| creating a mask from a raster image layer | `doc.mask_with(layer, image)` | 525,650 (6.8%) at 337; the same file minus the mask row exports 0 px |
 
 Two calibration facts make those numbers readable:
 
@@ -100,10 +103,16 @@ fresh mask needs:
 
 ```python
 with Document.edit_to('Belgrade.pxd', dest='masked.pxd') as doc:
-    with doc.edit():
-        doc.mask_with(doc[13], doc[15])   # a rectangle shapes layer 13
+    doc.mask_with(13, 15)   # a rectangle shapes layer 13
     doc.save()
 ```
+
+Either argument may be a layer, a `document_layers.id` or a layer name.
+
+The row's kind follows `source`: a vector source gives a vector mask
+(`maskType` 10, plus the shape and style payloads), a raster source gives a
+raster mask (`maskType` 1) whose tiles are the source's, exactly as a real
+raster mask in the corpus works.
 
 `density` and `background` write `maskDensity` and `maskBackgroundValue` (both
 are 1.0 and 0.0 in every mask in the sample corpus, and there is no invert
@@ -116,14 +125,18 @@ what makes the mask do anything:
 | 144 | mask only | 0 — identical to the unmasked baseline |
 | 145 | mask + visible | 0 |
 | 272 | mask + bit 8, not visible | 0 |
-| **273** | mask + bit 8 + visible (the default) | **525,612** |
-| **337** | as 273 plus the raster bit | **826,632** |
+| **273** | mask + bit 8 + visible (vector default) | **525,612** |
+| **337** | as 273 plus the raster bit (raster default) | **826,632** for a vector row, **525,650** for a raster one |
 
-Bit 8 is a companion of the mask flag: all 78 masks in the corpus set it, and
-no other row in the corpus sets it. Real masks are 273 (49), 337 (21), 336 (5)
-or 272 (3), and 66 of the 78 are vector layers carrying `shape-shapeData` and
-`styles-data`, which is why `mask_with` copies them from `source` along with
-`maskType` (whose bytes are exactly pxdlib's `SI16` blob).
+Both kinds were exported with a control: the same file with the new mask row
+deleted exported **0** differing pixels against the unmasked baseline, so the
+row is the whole difference and nothing else in the file moved.
+
+Bit 8 is a companion of the mask flag: every mask in the corpus sets it, and no
+other row in the corpus sets it. Real masks are 273 (49), 337 (22), 336 (6) or
+272 (3), and most of them — 66 of the 80 — are vector layers carrying
+`shape-shapeData` and `styles-data`, which is why `mask_with` copies them from
+`source` along with `maskType` (whose bytes are exactly pxdlib's `SI16` blob).
 
 Reading back: `layer.is_mask` and `layer.mask` are writable, and `masked_by`
 names the layer a mask clips. Unmasking (`layer.is_mask = False`) clears the

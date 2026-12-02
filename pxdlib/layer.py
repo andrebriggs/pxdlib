@@ -246,8 +246,8 @@ class Layer:
             raise ChildError('Parent must be a Layer, a PXDFile or None.')
 
         # A mask row is an ordinary child row that carries the mask flag, so it
-        # can be moved: that is how `layer.mask = other` places one. Of the 78
-        # masks in the sample corpus 76 clip raster layers and 2 clip groups.
+        # can be moved: that is how `layer.mask = other` places one. Of the 80
+        # masks in the sample corpus 78 clip raster layers and 2 clip groups.
         # A non-mask child is not restricted to groups either -- parented to a
         # layer without the flag it is an ordinary nested layer, which the app
         # does write. The invariant the format never breaks is that a parent is
@@ -603,10 +603,10 @@ class Layer:
             if not isinstance(self, (RasterLayer, VectorLayer)):
                 raise MaskError(
                     'Only raster and vector layers can be masks; the sample '
-                    'corpus has 66 vector masks and 12 raster ones.')
+                    'corpus has 66 vector masks and 14 raster ones.')
             if isinstance(parent, GroupLayer):
                 raise MaskError(
-                    'A group as a mask is 2 rows out of 78 in the sample '
+                    'A group as a mask is 2 rows out of 80 in the sample '
                     'corpus and has not been render-verified, so it is not '
                     'accepted here.')
             if parent.mask is not None and parent.mask is not self:

@@ -43,13 +43,14 @@ change, and 0 means the edit did not render.
 
 | | works? | measured |
 | --- | :--: | --- |
-| Read every layer: geometry, opacity, blend, flags, styles, gradients, strokes, masks, text, adjustments, effects | ✅ | 725 layers across 100 documents, 0 mismatches vs pxdlib's reader |
+| Read every layer: geometry, opacity, blend, flags, styles, gradients, strokes, masks, text, adjustments, effects | ✅ | 727 layers across 100 documents, 0 mismatches vs pxdlib's reader |
 | Modify a layer: position, size, rotation, opacity, blend mode, visible, locked, name | ✅ | render-verified |
 | Vector fill (solid, linear/radial gradient), stroke width/type/position, shape geometry, `cornerRadius` | ✅ | moved vector: 1,405,840 px (18% of canvas) |
 | Text content, preserving font and paragraph attributes | ✅ | 67,924 px (0.9%) |
 | Colour adjustments on an existing layer | ✅* | Black & White off: 3,536,655 px of 14,745,600; back on: 2,595,503 |
 | Masks: toggle an existing mask on and off | ✅ | render-verified |
-| Masks: create one from a vector shape layer | ✅ | 0 px at flags 144/145/272 → 525,612 px at the default 273, 826,632 at 337 |
+| Masks: create one from a vector shape layer | ✅ | 0 px at flags 144/145/272 → 525,612 px at 273, 826,632 at 337 |
+| Masks: create one from a raster image layer | ✅ | 525,650 px at 337; the same file with the mask row deleted exports 0 px |
 | Duplicate a layer of any type | ✅ | raster duplicate moved: 3,328,709 px (43%) |
 | Groups | ✅ | rows created and accepted by the app |
 | Inspect: canvas, writing app, thumbnail, tile list, guides, versions | ✅ | — |
@@ -62,22 +63,26 @@ change, and 0 means the edit did not render.
 and does nothing in another, so a batch run needs a per-document render check.
 
 A mask is an ordinary layer carrying the mask flag, parented to the layer it
-clips and filed at the `index_at_parent` sentinel 32767 (5 of the 78 sampled
-masks sit at 32768-32771). Measured across the corpus: **78 mask rows in 34
-documents, 66 of them vectors** (12 rasters), attached to raster layers 76
-times and to groups twice. Two things decide whether one of those rows actually
-clips:
+clips and filed at the `index_at_parent` sentinel 32767 (a handful of the
+sampled masks sit at 32768-32771). Measured across the corpus: **80 mask rows
+in 34 documents, 66 of them vectors** (14 rasters), attached to raster layers
+78 times and to groups twice. Two things decide whether one of those rows
+actually clips:
 
-- **the flag word.** Bit 4 is the mask flag; bit 8 is a companion bit that all
-  78 masks set and that no other row in the corpus sets; bit 0 is visibility.
+- **the flag word.** Bit 4 is the mask flag; bit 8 is a companion bit that
+  every mask in the corpus sets and that no other row in the corpus sets; bit 0
+  is visibility.
   The app ignores a mask that is missing bit 8 or the visible bit: on a copy of
   one test document flags 144, 145 and 272 exported **pixel-identical** to the
-  unmasked baseline, while 273 moved 525,612 px and 337 moved 826,632 px. Real
-  masks are 273 (49), 337 (21), 336 (5) or 272 (3); left alone, `mask_with`
-  writes the word that matches the kind of the new row — 273, the commonest
-  vector word, or 337 for a raster mask.
+  unmasked baseline. The words that do clip were each exported twice: a vector
+  mask on a raster layer moved 525,612 px at 273 and 826,632 px at 337, and a
+  raster mask moved 525,650 px at 337 — whose control, the same file with the
+  mask row deleted, exported exactly 0 px, so the row alone is the difference.
+  Real masks are 273 (49), 337 (22), 336 (6) or 272 (3); left alone,
+  `mask_with` writes the word that matches the kind of the new row — 273, the
+  commonest vector word, or 337 (273 plus the raster bit) for a raster mask.
 - **the shape payload.** A fresh vector mask has to carry `shape-shapeData` and
-  `styles-data` the way 66 of the 78 real ones do, plus `maskType` — whose
+  `styles-data` the way 66 of the 80 real ones do, plus `maskType` — whose
   bytes pxdlib's `SI16` entry already reproduces exactly. `Document.mask_with`
   copies all of that from the source layer.
 
@@ -91,12 +96,18 @@ Four pxdlib bugs stood in the way, all fixed here:
   `asmask` positionally into `_copyto`'s third parameter, so it landed in
   `keep_index`;
 - and the type and parent rules contradicted the format: the setter allowed only
-  `RasterLayer` masks hiding under a group, where the real ones are 66 vectors
-  under raster layers.
+  `RasterLayer` masks hiding under a group, where in reality a mask clips a
+  raster layer almost every time and is a vector layer in most cases.
 
 There is no invert flag in the file. The app's own scripting offers `mask …
 from: file` with a scale mode and a mask mode, plus `unmask`, which is the
 practical route for masking from an image.
+
+One note on the counts quoted above and in `pxdpro/README.md`: the sample corpus
+is a live set of documents that get opened and re-saved in Pixelmator Pro while
+this work continues, so a re-run of the census moves the totals by a layer or
+two. The shape of the data is the stable part — which rows carry which keys and
+which flags — and that is what the code and the claims are built on.
 
 ## Development
 
