@@ -241,16 +241,19 @@ class Layer:
         elif isinstance(val, Layer):
             uuid = val._uuid
 
-        if self.is_mask:
-            raise MaskError(
-                "Cannot set mask's parent."
-                " Try setting `layer.mask = mask` instead.")
+        if val is not None and val is not self.pxd \
+                and not isinstance(val, Layer):
+            raise ChildError('Parent must be a Layer, a PXDFile or None.')
 
-        # disallow if val would be a non-mask on a non-group!
-        can_hold_non_mask = uuid == None or isinstance(val, GroupLayer)
-
-        if not can_hold_non_mask:
-            raise ChildError('Invalid parent (must be GroupLayer or ')
+        # A mask row is an ordinary child row that carries the mask flag, so it
+        # can be moved: that is how `layer.mask = other` places one. Of the 78
+        # masks in the sample corpus 76 clip raster layers and 2 clip groups.
+        # A non-mask child is not restricted to groups either -- parented to a
+        # layer without the flag it is an ordinary nested layer, which the app
+        # does write. The invariant the format never breaks is that a parent is
+        # a layer, the document, or None.
+        if isinstance(val, Layer) and self._contains(val):
+            raise ChildError("Cannot set a layer's parent to its own child.")
 
         if val.pxd is self.pxd:
             # intra-PXD
@@ -289,13 +292,16 @@ class Layer:
     @mask.setter
     def mask(self, mask):
         self._assert(write=True)
-        if not isinstance(mask, RasterLayer):
-            raise MaskError('Only RasterLayers can be masks.')
+        if not isinstance(mask, (RasterLayer, VectorLayer)):
+            raise MaskError('Only raster and vector layers can be masks.')
         if self.mask:
             self.mask.delete()
 
         mask.parent = self
-        mask._flag_set(LayerFlag.mask, True)
+        # `is_mask` files the row at the sentinel index and refuses a parent
+        # that already has a mask, so going through the property does both
+        # jobs in the order the format wants.
+        mask.is_mask = True
 
     def delete(self):
         '''
@@ -573,31 +579,52 @@ class Layer:
         '''
         A boolean defining if the layer is a mask.
 
-        This may raise a MaskError if it would put the layer
-        in a illogical situation: layers can only have one mask,
-        and not all layers can have non-mask children.
+        Setting it may raise a MaskError: a layer can have only one mask, a
+        mask needs a layer to clip, and only raster and vector layers can be
+        one.
+
+        Masking files the row at Pixelmator's sentinel index and unmasking
+        puts it back at index 0, which can tie a sibling's index: the corpus
+        only ever shows 32767-32771 for masks, so there is nothing better to
+        restore, and the app renumbers the row on its next save.
         '''
         return bool(self._flags & LayerFlag.mask)
 
     @is_mask.setter
     def is_mask(self, masked: bool):
-        not_group = (
-            isinstance(self.parent, Layer)
-            and not isinstance(self.parent, GroupLayer)
-        )
-        if not masked and not_group:
-            raise MaskError(
-                'Cannot unmask a layer: would not be a valid child. '
-                'Consider setting `layer.parent`.')
-        elif masked and not isinstance(self, RasterLayer):
-            raise MaskError('Only RasterLayers can be masks.')
-        elif masked and self.parent.mask is not None:
-            raise MaskError(
-                "The layer's parent already has a mask. "
-                'Consider setting `layer.parent`.'
-            )
+        parent = self.parent
+        if masked:
+            if self.is_mask:
+                return
+            if not isinstance(parent, Layer):
+                raise MaskError(
+                    'A mask needs a layer to clip: set `layer.parent` first, '
+                    'or assign to `layer.mask` instead.')
+            if not isinstance(self, (RasterLayer, VectorLayer)):
+                raise MaskError(
+                    'Only raster and vector layers can be masks; the sample '
+                    'corpus has 66 vector masks and 12 raster ones.')
+            if isinstance(parent, GroupLayer):
+                raise MaskError(
+                    'A group as a mask is 2 rows out of 78 in the sample '
+                    'corpus and has not been render-verified, so it is not '
+                    'accepted here.')
+            if parent.mask is not None and parent.mask is not self:
+                raise MaskError(
+                    "The layer's parent already has a mask. "
+                    'Consider setting `layer.parent`.')
+        elif not self.is_mask:
+            return
 
-        self._flag_set(LayerFlag.mask, bool(val))
+        self._flag_set(LayerFlag.mask, bool(masked))
+        # Pixelmator files a mask at the sentinel index 32767 rather than after
+        # its siblings, which is what the layer listing (`order by
+        # parent_identifier is not null, index_at_parent`) relies on to sort a
+        # mask last inside its owner.
+        self.pxd._db.execute(
+            'update document_layers set index_at_parent = ? where id = ?;',
+            ((32767 if masked else 0), self._id)
+        )
 
     @property
     def styles(self):

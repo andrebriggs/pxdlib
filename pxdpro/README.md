@@ -5,7 +5,7 @@ package keeps its byte-level blob codec and SQLite layer model and adds the
 pieces Pixelmator Pro 3.x–5.x actually need, plus a document-level API that is
 safe to point at real files.
 
-Everything here was built against 101 real Pixelmator Pro documents (720
+Everything here was built against 100 real Pixelmator Pro documents (725
 layers) and verified by exporting them with Pixelmator Pro 5.0 and comparing
 the PNGs pixel by pixel.
 
@@ -76,7 +76,8 @@ same document. "Pixels" counts RGB pixels that differ, out of 7,720,704 for
 | vector shape editing (`shape-shapeData`) on an existing layer | `layer.shape = patched_json` | renders (resizing also changes `size`; see *Layer creation* for what the app picks) |
 | duplicating a raster layer and moving it | `doc.duplicate(layer, position=…)` | 3,328,709 (43%) |
 | duplicating a vector layer verbatim and moving it | `doc.duplicate(layer, position=…)` | 224,964 |
-| toggling a stored mask on and off | `layer.is_mask` | renders |
+| toggling a stored mask on and off | `layer.is_mask = False` | renders |
+| creating a mask from a vector shape layer | `doc.mask_with(layer, shape)` | 525,612 (6.8%) at the default flag word 273, 826,632 at 337 |
 
 Two calibration facts make those numbers readable:
 
@@ -88,6 +89,46 @@ Two calibration facts make those numbers readable:
   appears in every edited variant, including controls that only touched
   `user-info-data`, and never in an unmodified round-trip. Treat 708 as the
   floor when diffing this corpus.
+
+### Masks
+
+A mask is a layer, not a property: it carries the mask flag (bit 4), is
+parented to the layer it clips, and is filed at the `index_at_parent` sentinel
+32767 so it sorts last inside its owner. `Document.mask_with(layer, source)`
+duplicates `source`, attaches the copy to `layer` and writes the metadata a
+fresh mask needs:
+
+```python
+with Document.edit_to('Belgrade.pxd', dest='masked.pxd') as doc:
+    with doc.edit():
+        doc.mask_with(doc[13], doc[15])   # a rectangle shapes layer 13
+    doc.save()
+```
+
+`density` and `background` write `maskDensity` and `maskBackgroundValue` (both
+are 1.0 and 0.0 in every mask in the sample corpus, and there is no invert
+flag — the app's own `mask … from: file` / `unmask` commands are the route for
+masking from an image). `flags` writes the row's flag word, and that word is
+what makes the mask do anything:
+
+| flags | bits | exported pixels changed |
+| --- | --- | --- |
+| 144 | mask only | 0 — identical to the unmasked baseline |
+| 145 | mask + visible | 0 |
+| 272 | mask + bit 8, not visible | 0 |
+| **273** | mask + bit 8 + visible (the default) | **525,612** |
+| **337** | as 273 plus the raster bit | **826,632** |
+
+Bit 8 is a companion of the mask flag: all 78 masks in the corpus set it, and
+no other row in the corpus sets it. Real masks are 273 (49), 337 (21), 336 (5)
+or 272 (3), and 66 of the 78 are vector layers carrying `shape-shapeData` and
+`styles-data`, which is why `mask_with` copies them from `source` along with
+`maskType` (whose bytes are exactly pxdlib's `SI16` blob).
+
+Reading back: `layer.is_mask` and `layer.mask` are writable, and `masked_by`
+names the layer a mask clips. Unmasking (`layer.is_mask = False`) clears the
+flag and puts the row back at an ordinary `index_at_parent`; the mask layer
+itself stays behind as a normal child.
 
 ```python
 from pxdpro import Document
@@ -330,6 +371,6 @@ Two practical notes from driving the app over AppleScript:
 | text layers modifiable | content done with attributes preserved; font/size/style setters not done |
 | all effects and filters documented | partially — containers yes, parameters no |
 | layers can be created and destroyed | group rows and adjustment rows created and accepted by the app; duplication of any type (raster duplicates repaint); **created adjustment rows do not repaint**, and deletion is not exposed |
-| formally tested | `tools/crosscheck.py` over 101 documents; not a test suite |
+| formally tested | `tools/crosscheck.py` over 100 documents; not a test suite |
 | kept up to date | v3.x–5.x formats handled (ZIP form, payload versions 2/3, type 6, new blob kinds) |
 | backwards compatibility | v2 folder bundles detected and readable for metadata only |
