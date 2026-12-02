@@ -48,7 +48,7 @@ change, and 0 means the edit did not render.
 | Vector fill (solid, linear/radial gradient), stroke width/type/position, shape geometry, `cornerRadius` | ✅ | moved vector: 1,405,840 px (18% of canvas) |
 | Text content, preserving font and paragraph attributes | ✅ | 67,924 px (0.9%) |
 | Colour adjustments on an existing layer | ✅* | Black & White off: 3,536,655 px of 14,745,600; back on: 2,595,503 |
-| Masks (clip, invert, set from vector) | ✅ | render-verified |
+| Masks: clip a layer, toggle an existing mask on and off | ✅ | render-verified |
 | Duplicate a layer of any type | ✅ | raster duplicate moved: 3,328,709 px (43%) |
 | Groups | ✅ | rows created and accepted by the app |
 | Inspect: canvas, writing app, thumbnail, tile list, guides, versions | ✅ | — |
@@ -59,6 +59,27 @@ change, and 0 means the edit did not render.
 
 \* honoured per document, not per edit: the same Fade write renders in one file
 and does nothing in another, so a batch run needs a per-document render check.
+
+A mask is an ordinary layer carrying the mask flag, parented to the layer it
+clips and filed at the `index_at_parent` sentinel 32767. Measured across the
+corpus: 76 mask rows in 34 documents, **66 of them vectors** (only 10 rasters),
+attached to raster layers 74 times and to groups twice. So pxdlib's mask
+validation is wrong in three ways, each of which blocks creating one:
+
+- `layer.is_mask = True` raises `AttributeError` when the layer has no parent —
+  `layer.py:594` reads `self.parent.mask`, but `.mask` is a `Layer` property and
+  `self.parent` is a `PXDFile` (or the ZIP container in `pxdpro`);
+- `layer.copyto(parent, asmask=True)` cannot set the flag at all: `layer.py:332`
+  forwards `asmask` positionally into `_copyto`'s third parameter, so the flag
+  lands in `keep_index` and `asmask` stays false;
+- and the mask setter rejects the shape the format actually uses — `layer.py:592`
+  allows only `RasterLayer` masks while 66 of the 76 sampled masks are vectors,
+  and its parent check expects a group where the sampled masks hang off raster
+  layers.
+
+There is no invert flag in the file. The app's own scripting offers `mask …
+from: file` with a scale mode and a mask mode, plus `unmask`, which is the
+practical route for masking from an image.
 
 ## Development
 
