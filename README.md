@@ -51,6 +51,15 @@ The following are future goals:
 - actually being kept 100% up-to-date;
 - backwards compatibility
 
+For the last three years of the format, see [`pxdpro/`](pxdpro/README.md): a
+document-level API written against 99 real Pixelmator Pro 3.x–5.x documents and
+verified by exporting them with Pixelmator Pro 5.0 and diffing the PNGs. It
+closes most of the list above (styles, strokes, masks, shape geometry, text
+content, colour adjustments, the new blob kinds and payload versions, ZIP
+containers, duplication), and it records where the format still refuses to
+cooperate — raster pixel data, and layers that load correctly but never
+repaint.
+
 Thankfully Pixelmator is pretty backwards-compatible, so the basic automation tools – toggling visibility, moving items around – should probably work forever. Maybe.
 
 A changelog is available [here](https://github.com/yunruse/pxdlib/blob/production/docs/changelog.md).
