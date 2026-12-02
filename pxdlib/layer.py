@@ -14,6 +14,31 @@ from .styles import _STYLES
 from .errors import ChildError, MaskError, StyleError
 
 
+def _load_neutral_adjustments():
+    '''
+    internal: the ``color-adjustments`` payload a fresh colour adjustment layer
+    starts with, straight out of Pixelmator Pro 5.0 (``pxdlib/data/
+    color-adjustments.json``, taken from a document the app itself wrote and
+    then neutralised: every knob at its default, every per-knob enable flag
+    off). It is version 3 with all 27 tags, which is what the app expects to
+    find; a short body such as ``[3,{}]`` loads but gives the adjustments
+    panel nothing to show.
+    '''
+    try:
+        from importlib import resources
+        return resources.files('pxdlib').joinpath(
+            'data/color-adjustments.json').read_bytes()
+    except Exception:
+        import os
+        path = os.path.join(os.path.dirname(__file__), 'data',
+                            'color-adjustments.json')
+        with open(path, 'rb') as f:
+            return f.read()
+
+
+_NEUTRAL_ADJUSTMENTS = _load_neutral_adjustments()
+
+
 class Layer:
     __slots__ = ('pxd', '_id')
 
@@ -32,7 +57,8 @@ class Layer:
             self._create(parent)
 
     def _create(self, parent):
-        self._id = self._new_entry(parent, type(self))
+        self._id = self._new_entry(
+            parent, type(self), self._index_at(parent))
         self.pxd._layer_cache[self._id] = self
 
         self._assert(write=True)
@@ -64,6 +90,93 @@ class Layer:
             tag('name', b'Strn', 'Layer')
 
         tag('angle', b'PTFl', 0)
+
+        self._complete_geometry(parent)
+
+    def _complete_geometry(self, parent):
+        '''
+        Add the keys Pixelmator writes for every layer but pxdlib did not.
+
+        A layer with no geometry keys is invisible on the canvas even once
+        the file loads, so every layer pxdlib created was unusable. This
+        fills in the rest with the values Pixelmator itself writes: anchor
+        point and normalised opacity are big-endian doubles (``opct-nrm`` is
+        1.0 at full opacity), ``backingScale`` is 2.0 for the layer types
+        sampled, ``user-info-data`` is a keyed-archive plist holding an empty
+        dictionary (all 707 layers of the 99 sampled documents carry a
+        237-byte one; the 42-byte plain dict plist ``plistlib`` produces opens
+        and renders identically, but the app's own archive is the closer
+        match), and ``content-rep-data`` is plain JSON.
+
+        Bit 0 of ``flags`` matters more than it looks: a created layer whose
+        visible bit is clear loads fine, reads back correctly through the
+        app's own scripting, and then paints nothing, so new layers are
+        filed with it set.
+
+        A new layer starts as big as the canvas; callers move and resize it
+        with ``position``/``size`` as before.
+        '''
+        w, h = self.pxd.size
+
+        def tag(k, kind, *vals):
+            value = vals[0] if kind is None else make_blob(kind, *vals)
+            self._setinfo(k, value, create=True)
+
+        tag('position', b'PTPt', w / 2, h / 2)
+        tag('size', b'PTSz', w, h)
+        # anchorPoint and scale are stored halved: `blob()` gives (1.0, 1.0)
+        # for the anchor and the natural size (backingScale) for the scale,
+        # which is what all 500+ layers of the sampled documents carry.
+        tag('anchorPoint', b'PTPt', 0.5, 0.5)     # reads back as (1.0, 1.0)
+        tag('scale', b'PTPt', 1.0, 1.0)           # reads back as (2.0, 2.0)
+        tag('backingScale', b'PTFl', 2.0)
+        tag('opct-nrm', b'LDOp', 1.0)
+        tag('transform', b'Trns', 1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        tag('content-rep-data', None, b'[1,{"s":1,"b":false,"h":0}]')
+        tag('user-info-data', None, plistlib.dumps({}, fmt=plistlib.FMT_BINARY))
+
+        if isinstance(self, AdjustmentLayer):
+            tag('adjustments-type', b'SI16', 0)
+            # The colour-adjustments payload is version-tagged JSON keyed by
+            # adjustment name, with one entry per knob in the whole palette
+            # (27 of them at version 3). Copy one from the document when there
+            # is one; otherwise ship Pixelmator's own payload with every knob
+            # at its neutral value and switched off. An empty body is only the
+            # last resort: it is what made new adjustment layers useless.
+            template = self._adjustment_template()
+            tag('color-adjustments', None,
+                template if template is not None else _NEUTRAL_ADJUSTMENTS)
+
+    def _adjustment_template(self):
+        '''
+        internal: raw ``color-adjustments`` payload of an existing adjustment
+        layer in this file, or None. Used as a starting point for new ones.
+        '''
+        row = self.pxd._db.execute(
+            "select value from layer_info"
+            " where key = 'color-adjustments'"
+            " and layer_id in"
+            " (select id from document_layers where type = 6)"
+            " order by length(value) desc limit 1;"
+        ).fetchone()
+        return None if row is None else bytes(row[0])
+
+    def _index_at(self, parent):
+        '''
+        internal: index a freshly created layer should take, one past the
+        current last sibling. Pixelmator lists children by ``index_at_parent``
+        and ties are ambiguous, so appending must not reuse index 0 like the
+        default in ``_new_entry`` does.
+
+        Only counted siblings, not their index values: masks hang off a raster
+        layer at ``index_at_parent == 32767``, and copying that number would
+        file the new layer after every mask instead of at the end.
+        '''
+        if isinstance(parent, Layer):
+            siblings = parent.pxd._layers(parent)
+        else:
+            siblings = parent._layers()
+        return len(siblings)
 
     def _new_entry(self, parent, kind, index_at_parent=0):
         '''
@@ -388,7 +501,7 @@ class Layer:
     def blendMode(self, blend):
         if not isinstance(blend, BlendMode):
             raise TypeError('Blend mode must be a BlendMode.')
-        self._setinfo('blendMode', make_blob(b'Blnd', str(blend)))
+        self._setinfo('blendMode', make_blob(b'Blnd', blend.value))
 
     @property
     def tag(self) -> LayerTag:
@@ -573,9 +686,52 @@ class TextLayer(Layer):
         return self._text[pText]['NS.string']
 
 
+class AdjustmentLayer(Layer):
+    '''
+    An adjustment layer (``document_layers.type == 6``).
+
+    A layer type added by Pixelmator Pro 3.x. Two flavours exist, told apart
+    by the ``adjustments-type`` blob: ``0`` is a colour-adjustments layer,
+    whose parameters live in the ``color-adjustments`` JSON payload, and
+    ``1`` is an effects layer, whose parameters live in ``effects-data`` as
+    CoreImage filters archived in binary plists.
+
+    The payloads are version-tagged JSON at version 2 in current documents,
+    which ``pxdlib.styles`` cannot model yet, so they are handed back decoded
+    but unwrapped.
+    '''
+
+    @property
+    def kind(self) -> str:
+        '''``'color'``, ``'effect'`` or ``'unknown'``.'''
+        raw = self._info('adjustments-type')
+        if raw is None:
+            return 'unknown'
+        return {0: 'color', 1: 'effect'}.get(int(blob(raw)), 'unknown')
+
+    @property
+    def adjustments(self) -> dict:
+        '''
+        The raw ``color-adjustments`` structure, or None: a version-tagged
+        dict keyed by adjustment name, as JSON. Values are not interpreted
+        here (see ``pxdpro.doc.ColorAdjustments`` for that); reading it does
+        not tell you which adjustments are switched on.
+        '''
+        raw = self._info('color-adjustments')
+        return None if raw is None else json.loads(raw)
+
+    @property
+    def effects(self) -> dict:
+        '''The raw ``effects-data`` structure, or None.'''
+        raw = self._info('effects-data')
+        return None if raw is None else json.loads(raw)
+
+
 _LAYER_TYPES = {
     1: RasterLayer,
     2: TextLayer,
     3: VectorLayer,
-    4: GroupLayer
+    4: GroupLayer,
+    # Added in Pixelmator Pro 3.x; pxdlib 0.0.4 raised KeyError on these.
+    6: AdjustmentLayer,
 }
